@@ -45,7 +45,8 @@ PubSubClient mqtt(mqttNet);
 // ---------------------------------------------------------------- modes ----
 enum Mode {
   M_CLOCK, M_TEXT, M_WEATHER, M_DHT, M_CHARSET, M_PACMAN, M_DANCER,
-  M_KITT, M_EQ, M_RAIN, M_FIREWORKS, M_STARFIELD, M_ECG, M_IP
+  M_KITT, M_EQ, M_RAIN, M_FIREWORKS, M_STARFIELD, M_ECG, M_IP,
+  M_MODTEST, M_ALLLIT
 };
 Mode mode = M_IP;
 uint32_t lastFrame = 0;   // millis of last animation frame
@@ -422,6 +423,30 @@ void tickCharset() {
   mx->update();   // auto-update is off; Parola only writes the buffer
 }
 
+// --------------------------------------------------------- DIAGNOSTICS ----
+// M_MODTEST paints the digit (d+1) on module d, so ONE photo of the panel
+// answers everything a framebuffer dump cannot: which modules are dark, what
+// the physical left-to-right order of the chain is, which way up/round the
+// image lands, and whether a module is showing its neighbour's data (chain
+// shift). M_ALLLIT lights every pixel -- any module still dark there is not
+// receiving or not switched on, with no glyph interpretation needed.
+void tickModTest() {
+  if (millis() - lastFrame < 500) return;   // static, just repainted
+  lastFrame = millis();
+  frameBegin();
+  for (int d = 0; d < MAX_DEVICES; d++) drawTimeGlyph(d * 8 + 2, '1' + d);
+  frameEnd();
+}
+
+void tickAllLit() {
+  if (millis() - lastFrame < 500) return;
+  lastFrame = millis();
+  frameBegin();
+  for (int x = 0; x < PANEL_W; x++)
+    for (int y = 0; y < 8; y++) px(x, y);
+  frameEnd();
+}
+
 // ----------------------------------------------------------- M_PACMAN -----
 int pmDir, pmX;
 void tickPacman() {
@@ -737,6 +762,8 @@ void setupRoutes() {
     delay(200);
     ESP.restart();
   });
+  server.on("/moduletest", HTTP_POST, []() { switchMode(M_MODTEST); redirectHome(); });
+  server.on("/alllit", HTTP_POST, []() { switchMode(M_ALLLIT); redirectHome(); });
   server.on("/startclock", HTTP_POST, []() { switchMode(M_CLOCK); redirectHome(); });
   server.on("/stopledtext", HTTP_POST, []() { switchMode(M_CLOCK); redirectHome(); });
   server.on("/ledtext", HTTP_POST, []() {
@@ -909,5 +936,7 @@ void loop() {
     case M_FIREWORKS: tickFireworks(); break;
     case M_STARFIELD: tickStarfield(); break;
     case M_ECG:       tickEcg();       break;
+    case M_MODTEST:   tickModTest();   break;
+    case M_ALLLIT:    tickAllLit();    break;
   }
 }
