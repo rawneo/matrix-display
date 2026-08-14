@@ -21,10 +21,19 @@
 #endif
 
 #define HARDWARE_TYPE MD_MAX72XX::FC16_HW
-#define CS_PIN 15  // D8
+#define DATA_PIN 13  // D7
+#define CLK_PIN  14  // D5
+#define CS_PIN   15  // D8
 #define PANEL_W (MAX_DEVICES * 8)
 
-MD_Parola parola(HARDWARE_TYPE, CS_PIN, MAX_DEVICES);
+// SOFTWARE SPI, deliberately -- see the note above panelKeepAlive().
+// MD_MAX72xx hardcodes SPISettings(8000000) on the hardware-SPI path
+// (MD_MAX72xx.cpp, spiSend), and 8 MHz is far outside what this chain can
+// carry: the ESP8266 drives 3.3V into MAX7219s running at 5V, where V(IH) is
+// 0.7*Vcc = 3.5V, over dupont wire, through 7 cascaded hops. The bit-bashed
+// path runs at a few hundred kHz on the same three pins, still ~20x faster
+// than a 20fps frame rate needs.
+MD_Parola parola(HARDWARE_TYPE, DATA_PIN, CLK_PIN, CS_PIN, MAX_DEVICES);
 MD_MAX72XX *mx;
 ESP8266WebServer server(80);
 DHTesp dht;
@@ -111,6 +120,17 @@ void blit(const uint8_t *sprite /*PROGMEM*/, int x0, int y0 = 0) {
 
 void frameBegin() { mx->clear(); }
 void frameEnd()   { mx->update(); }
+
+// Every setIntensity() is an immediate SPI control write to all 7 chips, and
+// tickClock() used to re-send it 20 times a second forever. Each one is
+// another chance for a mis-clocked bit to land on OP_SHUTDOWN/OP_DISPLAYTEST
+// instead of OP_INTENSITY, so only send it when the value actually changes.
+int curIntensity = -1;
+void setIntensity(int v) {
+  if (v == curIntensity) return;
+  curIntensity = v;
+  parola.setIntensity(v);
+}
 
 // ------------------------------------------------------ panel keep-alive ----
 // The MAX7219s are initialised exactly ONCE, by parola.begin() in setup().
@@ -226,7 +246,7 @@ void switchMode(Mode m) {
   mode = m;
   frameNo = 0;
   lastFrame = 0;
-  parola.setIntensity(DEFAULT_INTENSITY);
+  setIntensity(DEFAULT_INTENSITY);
   parola.displayClear();
   switch (m) {
     case M_CLOCK:
@@ -359,7 +379,7 @@ void tickClock() {
   if (synced) {
     bool colon = (millis() / 500) & 1;
     snprintf(tbuf, sizeof(tbuf), "%02d%c%02d", t.tm_hour, colon ? ':' : ' ', t.tm_min);
-    parola.setIntensity((t.tm_hour < 6 || t.tm_hour >= 21) ? 0 : DEFAULT_INTENSITY);
+    setIntensity((t.tm_hour < 6 || t.tm_hour >= 21) ? 0 : DEFAULT_INTENSITY);
     if (t.tm_mday != lastDay) {            // rebuild "Thursday July 23" on day change
       lastDay = t.tm_mday;
       char dbuf[40];
@@ -399,6 +419,7 @@ void tickCharset() {
   buf[MAX_DEVICES] = 0;
   parola.displayText(buf, PA_CENTER, 0, 0, PA_PRINT, PA_NO_EFFECT);
   parola.displayAnimate();
+  mx->update();   // auto-update is off; Parola only writes the buffer
 }
 
 // ----------------------------------------------------------- M_PACMAN -----
@@ -524,14 +545,14 @@ void tickFireworks() {
   lastFrame = millis();
   if (frameNo == 0) { fwPhase = 0; fwBx = random(7, PANEL_W - 7); fwPeak = random(0, 3); fwY = 7; }
   if (fwPhase == 0) {
-    parola.setIntensity(0);                     // faint rising trail
+    setIntensity(0);                            // faint rising trail
     frameBegin(); px(fwBx, fwY); frameEnd();
     if (--fwY <= fwPeak) { fwPhase = 1; fwRing = 0; }
   } else {
     const int RINGS = 12;                       // expands until the next blast
     int r = fwRing + 1;
     int inten = (int)(15.0f * (1.0f - (float)fwRing / (RINGS - 1)));
-    parola.setIntensity(max(0, inten));
+    setIntensity(max(0, inten));
     frameBegin();
     for (int ang = 0; ang < 360; ang += 45) {
       float rad = ang * 3.14159f / 180.0f;
@@ -592,7 +613,9 @@ void tickEcg() {
 
 // -------------------------------------------------------- scroll modes ----
 void tickScroll() {
-  if (parola.displayAnimate()) {
+  bool done = parola.displayAnimate();
+  mx->update();   // auto-update is off; Parola only writes the buffer
+  if (done) {
     if (mode == M_IP) { switchMode(M_CLOCK); return; }
     if (mode == M_DHT && readDht(textMsg, sizeof(textMsg))) startScroll(textMsg);
     else if (mode == M_WEATHER && (frameNo % 5 == 4) && fetchWeather(textMsg, sizeof(textMsg))) startScroll(textMsg);
@@ -817,9 +840,20 @@ void setup() {
   parola.setZoneEffect(0, true, PA_FLIP_UD);
   parola.setZoneEffect(0, true, PA_FLIP_LR);
 #endif
-  parola.setIntensity(DEFAULT_INTENSITY);
-  parola.displayClear();
   mx = parola.getGraphicObject();
+
+  // Batch each frame into ONE flush. MD_MAX72xx defaults to auto-update, so
+  // WITHOUT this every single px() -> setPoint() pushes its own 14-byte SPI
+  // transaction: a clock frame is ~150 pixels, so the chain saw ~3200
+  // transactions/second where 160 would do, and the panel was physically
+  // blanked by mx->clear() and then redrawn pixel-by-pixel 20 times a second
+  // (which is why a photo of it catches a half-drawn frame). frameEnd()'s
+  // mx->update() is what actually pushes pixels now -- 8 transactions, one
+  // per row, after the whole frame is composed.
+  mx->control(MD_MAX72XX::UPDATE, MD_MAX72XX::OFF);
+
+  setIntensity(DEFAULT_INTENSITY);
+  parola.displayClear();
 
   dht.setup(DHT_PIN, DHTesp::DHT11);
 
