@@ -381,10 +381,10 @@ void tickClock() {
     bool colon = (millis() / 500) & 1;
     snprintf(tbuf, sizeof(tbuf), "%02d%c%02d", t.tm_hour, colon ? ':' : ' ', t.tm_min);
     setIntensity((t.tm_hour < 6 || t.tm_hour >= 21) ? 0 : DEFAULT_INTENSITY);
-    if (t.tm_mday != lastDay) {            // rebuild "Thu Jul 23" on day change
+    if (t.tm_mday != lastDay) {            // rebuild "23 Jul Thu" on day change
       lastDay = t.tm_mday;
       char dbuf[40];
-      strftime(dbuf, sizeof(dbuf), "%a %b %d", &t);   // 3-char day + month
+      strftime(dbuf, sizeof(dbuf), "%d %b %a", &t);   // date, 3-char month, 3-char day
       dateNCols = buildColsLCD(dbuf, dateCols, sizeof(dateCols));
       dateScroll = 0;
     }
