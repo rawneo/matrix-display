@@ -38,6 +38,12 @@
 // DHT11 data pin (D2 on NodeMCU = GPIO4, same pin number as the Pi build).
 #define DHT_PIN       4
 
+// ---- mains-outage sense (Option A: 9.7k/19.7k divider off a raw-mains
+// USB charger, 1.7k bleed across its output). Non-inverted: mains present
+// = HIGH. Must be INPUT, never INPUT_PULLUP -- the divider's lower leg is
+// the pull-down, and the internal ~47k pull-up would fight it.
+#define SENSE_PIN     5   // D1 / GPIO5
+
 // ---- MQTT (Home Assistant broker) ----------------------------------------
 // DISABLED 2026-08-12. Set to 1 to restore; everything below is compiled
 // out while it is 0. The broker (HAOS Mosquitto on .20) is powered off

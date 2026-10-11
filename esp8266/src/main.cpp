@@ -750,6 +750,22 @@ void setupRoutes() {
     snprintf(b, sizeof(b), "{\"floating\":%d,\"with_pullup\":%d}", floatLevel, pullupLevel);
     server.send(200, "application/json", b);
   });
+  // Mains-present sense (Option A divider on D1). Samples over 100 ms so a
+  // flapping or floating pin shows up as unstable rather than reading as a
+  // clean level -- an unconnected input would otherwise look plausible.
+  server.on("/sense", HTTP_GET, []() {
+    const int N = 100;
+    int high = 0;
+    for (int i = 0; i < N; i++) { high += digitalRead(SENSE_PIN); delay(1); }
+    bool present = high > N / 2;
+    char b[192];
+    snprintf(b, sizeof(b),
+      "{\"pin\":\"D1/GPIO5\",\"state\":\"%s\",\"mains\":\"%s\","
+      "\"samples\":%d,\"high\":%d,\"stable\":%s}",
+      present ? "HIGH" : "LOW", present ? "present" : "absent",
+      N, high, (high == 0 || high == N) ? "true" : "false");
+    server.send(200, "application/json", b);
+  });
   server.on("/dhtraw", HTTP_GET, []() {
     TempAndHumidity th = dht.getTempAndHumidity();
     char b[96];
@@ -883,6 +899,7 @@ void setup() {
   parola.displayClear();
 
   dht.setup(DHT_PIN, DHTesp::DHT11);
+  pinMode(SENSE_PIN, INPUT);   // mains sense, external divider is the pull-down
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
