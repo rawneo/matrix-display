@@ -197,6 +197,14 @@ const char *wmoText(int code) {
   }
 }
 
+// newlib on this ESP8266 build has no float printf: "%f" prints nothing.
+// Format floats with integer math instead.
+static const char *fmt1(char *buf, size_t n, float v) {   // one decimal
+  long t = lroundf(v * 10.0f);
+  snprintf(buf, n, "%s%ld.%ld", t < 0 ? "-" : "", labs(t) / 10, labs(t) % 10);
+  return buf;
+}
+
 bool fetchWeather(char *out, size_t outlen) {
   if (WiFi.status() != WL_CONNECTED) return false;
   std::unique_ptr<BearSSL::WiFiClientSecure> client(new BearSSL::WiFiClientSecure);
@@ -219,16 +227,17 @@ bool fetchWeather(char *out, size_t outlen) {
   if (isnan(t)) return false;
   const char *desc = wmoText(c);
   if (h >= 0 && desc[0])
-    snprintf(out, outlen, "%s  %.0fC  %s  Hum %d%%", WEATHER_CITY, t, desc, h);
+    snprintf(out, outlen, "%s  %dC  %s  Hum %d%%", WEATHER_CITY, (int)lroundf(t), desc, h);
   else
-    snprintf(out, outlen, "%s  %.0fC", WEATHER_CITY, t);
+    snprintf(out, outlen, "%s  %dC", WEATHER_CITY, (int)lroundf(t));
   return true;
 }
 
 bool readDht(char *out, size_t outlen) {
   TempAndHumidity th = dht.getTempAndHumidity();
   if (dht.getStatus() != DHTesp::ERROR_NONE || isnan(th.temperature)) return false;
-  snprintf(out, outlen, "Room Temp %.0fC  Hum %.0f%%", th.temperature, th.humidity);
+  snprintf(out, outlen, "Room Temp %dC  Hum %d%%",
+           (int)lroundf(th.temperature), (int)lroundf(th.humidity));
   return true;
 }
 
@@ -752,9 +761,12 @@ void setupRoutes() {
   });
   server.on("/dhtraw", HTTP_GET, []() {
     TempAndHumidity th = dht.getTempAndHumidity();
-    char b[96];
-    snprintf(b, sizeof(b), "{\"status\":\"%s\",\"temp\":%.1f,\"hum\":%.1f}",
-             dht.getStatusString(), th.temperature, th.humidity);
+    char b[96], tb[12], hb[12];
+    bool ok = !isnan(th.temperature) && !isnan(th.humidity);
+    snprintf(b, sizeof(b), "{\"status\":\"%s\",\"temp\":%s,\"hum\":%s}",
+             dht.getStatusString(),
+             ok ? fmt1(tb, sizeof(tb), th.temperature) : "null",
+             ok ? fmt1(hb, sizeof(hb), th.humidity) : "null");
     server.send(200, "application/json", b);
   });
   server.on("/reboot", HTTP_POST, []() {
@@ -849,9 +861,8 @@ void mqttTick() {
   if (dht.getStatus() != DHTesp::ERROR_NONE || isnan(th.temperature)) return;
 
   char b[16];
-  snprintf(b, sizeof(b), "%.1f", th.temperature);
-  mqtt.publish(MQTT_TOPIC_TEMP, b, true);
-  snprintf(b, sizeof(b), "%.1f", th.humidity);
+  mqtt.publish(MQTT_TOPIC_TEMP, fmt1(b, sizeof(b), th.temperature), true);
+  fmt1(b, sizeof(b), th.humidity);
   mqtt.publish(MQTT_TOPIC_HUM, b, true);
 }
 #endif  // ENABLE_MQTT
