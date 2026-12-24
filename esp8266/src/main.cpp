@@ -119,7 +119,15 @@ void blit(const uint8_t *sprite /*PROGMEM*/, int x0, int y0 = 0) {
   }
 }
 
-void frameBegin() { mx->clear(); }
+// MD_Parola::displayAnimate() turns MD_MAX72XX auto-update back ON every
+// call (MD_Parola.cpp: _D.update(ON) at the end). After Weather, Room Temp
+// or Charset, every px() in the hand-drawn modes then pushed its own SPI
+// write and mx->clear() blanked the panel each frame -> flicker until reboot.
+// Re-disable it per frame; when already off this is a flag write, no SPI.
+void frameBegin() {
+  mx->control(MD_MAX72XX::UPDATE, MD_MAX72XX::OFF);
+  mx->clear();
+}
 void frameEnd()   { mx->update(); }
 
 // Every setIntensity() is an immediate SPI control write to all 7 chips, and
